@@ -1,0 +1,491 @@
+{
+  "id": "clinicBooking001",
+  "name": "Clinic booking assistant (demo)",
+  "nodes": [
+    {
+      "id": "1",
+      "name": "New enquiry",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clinic-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "clinic-lead-demo"
+    },
+    {
+      "id": "2",
+      "name": "Check the form",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst s = (v, max) => String(v ?? '').trim().slice(0, max);\nconst lead = { name: s(b.name, 80), contact: s(b.contact, 120), message: s(b.message, 1000), wanted: s(b.wanted, 16).replace('T', ' ') };\nconst errors = [];\nif (!lead.name) errors.push('Please enter your name.');\nif (!/^\\S+@\\S+\\.\\S+$/.test(lead.contact)) errors.push('Please enter a valid email.');\nif (!lead.message) errors.push('Please tell us what you need.');\nif (!/^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d$/.test(lead.wanted)) errors.push('Please choose a time.');\nconst lead_id = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);\nreturn [{ json: { ...lead, lead_id, ok: errors.length === 0, errors } }];"
+      }
+    },
+    {
+      "id": "3",
+      "name": "Form complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "options": {},
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "Form complete?",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4",
+      "name": "Ask for missing details",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'invalid', errors: $json.errors } }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "5",
+      "name": "AI reads the message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8790/ai",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { message: $json.message } }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "6",
+      "name": "Safety rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const lead = $('Check the form').first().json;\nconst ai = $input.first().json;\nconst aiOk = ['normal', 'urgent'].includes(ai.urgency);\n// The rule can raise the urgency. The AI can never lower it.\nconst danger = /(can.?t|cannot|trouble|hard to|difficulty) (breath|swallow)|won.?t stop bleeding|bleeding (won.?t|will not|does not|doesn.?t) stop|swollen face|face is swollen|unconscious/i.test(lead.message);\nconst urgency = danger || ai.urgency === 'urgent' ? 'urgent' : 'normal';\nconst summary = String(aiOk && ai.summary ? ai.summary : lead.message).slice(0, 280);\nreturn [{ json: { ...lead, urgency, danger, summary, read_by: aiOk ? 'AI' : 'rules' } }];"
+      }
+    },
+    {
+      "id": "7",
+      "name": "Try to book the slot",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT IGNORE INTO bookings (slot_time, lead_id, name, contact) SELECT slot_time, $1, $2, $3 FROM slots WHERE slot_time = $4 AND slot_time > NOW()",
+        "options": {
+          "queryReplacement": "={{ [$('Safety rules').item.json.lead_id, $('Safety rules').item.json.name, $('Safety rules').item.json.contact, $('Safety rules').item.json.wanted] }}"
+        }
+      },
+      "credentials": {
+        "mySql": {
+          "id": "clinicdb00000001",
+          "name": "Clinic demo DB"
+        }
+      }
+    },
+    {
+      "id": "8",
+      "name": "Who has the slot?",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT EXISTS(SELECT 1 FROM bookings WHERE slot_time = $1 AND contact = $2) AS mine",
+        "options": {
+          "queryReplacement": "={{ [$('Safety rules').item.json.wanted, $('Safety rules').item.json.contact] }}"
+        }
+      },
+      "credentials": {
+        "mySql": {
+          "id": "clinicdb00000001",
+          "name": "Clinic demo DB"
+        }
+      }
+    },
+    {
+      "id": "9",
+      "name": "Booked for this person?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "options": {},
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "Booked for this person?",
+              "leftValue": "={{ Number($json.mine) === 1 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "10",
+      "name": "Find the next free times",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1760,
+        160
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT GROUP_CONCAT(t ORDER BY t) AS free FROM (SELECT DATE_FORMAT(s.slot_time, '%Y-%m-%d %H:%i') t FROM slots s LEFT JOIN bookings b USING (slot_time) WHERE b.slot_time IS NULL AND s.slot_time > NOW() ORDER BY ABS(TIMESTAMPDIFF(MINUTE, s.slot_time, $1)), s.slot_time LIMIT 3) x",
+        "options": {
+          "queryReplacement": "={{ [$('Safety rules').item.json.wanted] }}"
+        }
+      },
+      "credentials": {
+        "mySql": {
+          "id": "clinicdb00000001",
+          "name": "Clinic demo DB"
+        }
+      }
+    },
+    {
+      "id": "11",
+      "name": "Write both messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const lead = $('Safety rules').first().json;\nconst r = $input.first().json;\nconst booked = Number(r.mine) === 1;\nconst free = booked ? [] : String(r.free || '').split(',').filter(Boolean);\nconst first = lead.name.split(' ')[0];\nconst warn = lead.danger ? ' If you have trouble breathing or swallowing, or bleeding that does not stop, call your local emergency number now.' : '';\nconst customer_reply = (booked ? `Hi ${first}, you are booked for ${lead.wanted}.`\n  : free.length ? `Hi ${first}, ${lead.wanted} is not available. The closest free times are ${free.join(', ')}.`\n  : `Hi ${first}, we have no free times right now. The clinic will contact you.`) + warn;\nconst owner_alert = `${lead.urgency === 'urgent' ? 'URGENT: ' : ''}${lead.name}, ${booked ? 'booked ' + lead.wanted : 'NOT booked, wanted ' + lead.wanted}. ${lead.summary}`;\nreturn [{ json: { ...lead, status: booked ? 'booked' : 'offered', free, customer_reply, owner_alert } }];"
+      }
+    },
+    {
+      "id": "12",
+      "name": "Save the enquiry",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO leads (lead_id,name,contact,message,wanted,status,urgency,summary,read_by,customer_reply,owner_alert) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+        "options": {
+          "queryReplacement": "={{ [$('Write both messages').item.json.lead_id, $('Write both messages').item.json.name, $('Write both messages').item.json.contact, $('Write both messages').item.json.message, $('Write both messages').item.json.wanted, $('Write both messages').item.json.status, $('Write both messages').item.json.urgency, $('Write both messages').item.json.summary, $('Write both messages').item.json.read_by, $('Write both messages').item.json.customer_reply, $('Write both messages').item.json.owner_alert] }}"
+        }
+      },
+      "credentials": {
+        "mySql": {
+          "id": "clinicdb00000001",
+          "name": "Clinic demo DB"
+        }
+      }
+    },
+    {
+      "id": "13",
+      "name": "Reply to the page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: $('Write both messages').item.json.status, urgency: $('Write both messages').item.json.urgency, reply: $('Write both messages').item.json.customer_reply, free: $('Write both messages').item.json.free } }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "14",
+      "name": "Owner opens the board",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        420
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "clinic-board",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "clinic-board-demo"
+    },
+    {
+      "id": "15",
+      "name": "Load slots and enquiries",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        220,
+        420
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (SELECT JSON_ARRAYAGG(JSON_OBJECT('t', DATE_FORMAT(s.slot_time,'%Y-%m-%d %H:%i'), 'who', b.name) ORDER BY s.slot_time) FROM slots s LEFT JOIN bookings b USING (slot_time)) AS slots, (SELECT JSON_ARRAYAGG(JSON_OBJECT('alert', owner_alert, 'urgency', urgency, 'status', status, 'read_by', read_by) ORDER BY (urgency = 'urgent') DESC, created_at DESC, lead_id DESC) FROM leads) AS leads",
+        "options": {}
+      },
+      "credentials": {
+        "mySql": {
+          "id": "clinicdb00000001",
+          "name": "Clinic demo DB"
+        }
+      }
+    },
+    {
+      "id": "16",
+      "name": "Send the board",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        420
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { slots: typeof $json.slots === 'string' ? JSON.parse($json.slots) : ($json.slots || []), leads: typeof $json.leads === 'string' ? JSON.parse($json.leads) : ($json.leads || []) } }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "New enquiry": {
+      "main": [
+        [
+          {
+            "node": "Check the form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check the form": {
+      "main": [
+        [
+          {
+            "node": "Form complete?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Form complete?": {
+      "main": [
+        [
+          {
+            "node": "AI reads the message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask for missing details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI reads the message": {
+      "main": [
+        [
+          {
+            "node": "Safety rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Safety rules": {
+      "main": [
+        [
+          {
+            "node": "Try to book the slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Try to book the slot": {
+      "main": [
+        [
+          {
+            "node": "Who has the slot?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Who has the slot?": {
+      "main": [
+        [
+          {
+            "node": "Booked for this person?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booked for this person?": {
+      "main": [
+        [
+          {
+            "node": "Write both messages",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find the next free times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find the next free times": {
+      "main": [
+        [
+          {
+            "node": "Write both messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write both messages": {
+      "main": [
+        [
+          {
+            "node": "Save the enquiry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save the enquiry": {
+      "main": [
+        [
+          {
+            "node": "Reply to the page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner opens the board": {
+      "main": [
+        [
+          {
+            "node": "Load slots and enquiries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load slots and enquiries": {
+      "main": [
+        [
+          {
+            "node": "Send the board",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
