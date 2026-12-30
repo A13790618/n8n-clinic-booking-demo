@@ -4,11 +4,11 @@ An n8n workflow that reads an enquiry from a website form, decides how urgent it
 
 This is a demo with made-up data. It was not built for a client, "Harbour Dental" is not a real clinic, and no email or SMS is sent. Built with Claude Code.
 
+![Demo: a normal request, an urgent one, and a time that is already taken](media/demo.gif)
+
+[Download the 45-second video](media/demo.mp4)
+
 ![Workflow diagram](media/workflow.png)
-
-![Demo screen](media/demo.png)
-
-[Watch the 45-second demo](media/demo.mp4)
 
 ## How it works
 
@@ -21,9 +21,9 @@ This is a demo with made-up data. It was not built for a client, "Harbour Dental
 
 ## Run it (Linux, Docker, Node 22+, Claude Code signed in)
 
-    ./run.sh            # database + n8n, on 127.0.0.1 only
+    bash run.sh         # database + n8n, on 127.0.0.1 only
     node server.mjs     # open http://127.0.0.1:8790
-    node test/check.mjs # 13 end-to-end checks; run ./run.sh first to reset the data
+    node test/check.mjs # 13 end-to-end checks; run bash run.sh first to reset the data
 
 To use another AI provider, change the "AI reads the message" node. `workflow.json` can be imported into any n8n; it needs a MySQL or MariaDB credential.
 
